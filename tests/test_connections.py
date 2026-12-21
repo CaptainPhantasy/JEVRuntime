@@ -579,7 +579,9 @@ def test_host_io_failure_is_not_compiler_correction(tmp_path, monkeypatch):
         store.close()
 
 
-def test_repairable_protected_path_simulation_failure_becomes_compiler_correction(tmp_path, monkeypatch):
+def test_repairable_protected_path_simulation_failure_becomes_compiler_correction(
+    tmp_path, monkeypatch
+):
     # A policy whose protected_paths leave .env uncovered fails the simulation
     # gate, not the host: the compiler can fix that, so it must get feedback.
     from jev_runtime.onboarding import CORRECTION_LABEL, OnboardingContractError
