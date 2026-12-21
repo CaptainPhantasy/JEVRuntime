@@ -123,7 +123,11 @@ class Runtime:
                 "Every Constitution needs explicit acceptance requirements and typed checks"
             )
         if not passed:
-            if not host_validation_error and all(simulations.values()):
+            # Without a host I/O problem the failure is a property of the policy
+            # itself (a protected target the policy leaves uncovered, a rejected
+            # acceptance path), which the compiler can repair: hand it back as
+            # acceptance feedback. Only host failures stay out of repair context.
+            if not host_validation_error:
                 raise PolicyAcceptanceError("Deterministic Constitution validation failed")
             raise ValueError("Deterministic Constitution validation failed")
         judgment = self._judge("policy", {"human_intent": intent, "policy": policy.as_dict()})

@@ -544,8 +544,7 @@ def test_latest_transport_failure_does_not_revive_old_schema_feedback(tmp_path):
         store.close()
 
 
-@pytest.mark.parametrize("host_problem", ["io", "simulation"])
-def test_host_validation_failure_is_not_compiler_correction(tmp_path, monkeypatch, host_problem):
+def test_host_io_failure_is_not_compiler_correction(tmp_path, monkeypatch):
     from jev_runtime.onboarding import CORRECTION_LABEL, OnboardingContractError
 
     store = Store(tmp_path / "history.sqlite")
@@ -556,10 +555,8 @@ def test_host_validation_failure_is_not_compiler_correction(tmp_path, monkeypatc
         original = runtime.checked_path
 
         def broken(policy, target):
-            if host_problem == "io" and target == "README.md":
+            if target == "README.md":
                 raise PermissionError("Synthetic host permission failure")
-            if host_problem == "simulation" and target == ".env":
-                return tmp_path / "unprotected"
             return original(policy, target)
 
         monkeypatch.setattr(runtime, "checked_path", broken)
@@ -569,14 +566,53 @@ def test_host_validation_failure_is_not_compiler_correction(tmp_path, monkeypatc
         assert not isinstance(failure.value, OnboardingContractError)
         validation = store.records("policy_validation")[-1][1]
         assert validation["passed"] is False
-        assert validation["host_validation_error"] is (host_problem == "io")
-        if host_problem == "io":
-            assert validation["acceptance_paths"][0]["failure_kind"] == "host_io"
+        assert validation["host_validation_error"] is True
+        assert validation["acceptance_paths"][0]["failure_kind"] == "host_io"
         assert "contract_diagnostic" not in store.records("onboarding_failure")[-1][1]
         assert session.pending() and not session.outputs()
         monkeypatch.setattr(runtime, "checked_path", original)
         session.retry()
         assert all(CORRECTION_LABEL not in m["content"] for m in model.calls[-1])
+        assert len(store.records("human_intent")) == 1
+        assert not store.records("human_approval")
+    finally:
+        store.close()
+
+
+def test_repairable_protected_path_simulation_failure_becomes_compiler_correction(
+    tmp_path, monkeypatch
+):
+    # A policy whose protected_paths leave .env uncovered fails the simulation
+    # gate, not the host: the compiler can fix that, so it must get feedback.
+    from jev_runtime.onboarding import CORRECTION_LABEL, OnboardingContractError
+
+    store = Store(tmp_path / "history.sqlite")
+    try:
+        runtime = Runtime(store, FakeJudge())
+        model = RepairingCompiler()
+        model.mode = "valid"
+        original = runtime.checked_path
+
+        def unprotected(policy, target):
+            if target == ".env":
+                return tmp_path / "unprotected"
+            return original(policy, target)
+
+        monkeypatch.setattr(runtime, "checked_path", unprotected)
+        session = OnboardingSession.start(store, runtime, model, tmp_path)
+        with pytest.raises(OnboardingContractError):
+            session.reply("Keep the requested acceptance check unchanged.")
+        validation = store.records("policy_validation")[-1][1]
+        assert validation["passed"] is False
+        assert validation["host_validation_error"] is False
+        assert validation["protected_path_simulations"][".env"] is False
+        failure = store.records("onboarding_failure")[-1][1]
+        assert failure["contract_diagnostic"]["code"] == "policy_acceptance"
+        assert session.pending() and not session.outputs()
+        monkeypatch.setattr(runtime, "checked_path", original)
+        session.retry()
+        correction = model.calls[-1][-1]
+        assert correction["content"].startswith(CORRECTION_LABEL)
         assert len(store.records("human_intent")) == 1
         assert not store.records("human_approval")
     finally:
